@@ -6,7 +6,12 @@
 // L2-normalised MiniLM embeddings, cosine = dot product,
 // novelty = round(100*(1-max_similarity),1) clamped, duplicate threshold
 // 0.55, same verdict bands and explanation wording pattern.
-import { pipeline } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+
+// Single-threaded WASM is the most compatible mode for phone browsers and
+// in-app webviews (multi-threaded WASM needs cross-origin isolation, which
+// GitHub Pages does not provide for SharedArrayBuffer in every browser).
+if (env.backends?.onnx?.wasm) env.backends.onnx.wasm.numThreads = 1;
 
 const DUPLICATE_THRESHOLD = 0.55; // operating point from the 60-pair evaluation
 const STOPWORDS = new Set("a an the of for to in on and or with using use used based system systems application app project model models data user users time one two new also can will helps help early many much different inside within among across via per".split(" "));
@@ -40,7 +45,14 @@ async function loadModel(onStatus) {
   if (extractor) return;
   $('modelbar').style.display = 'block';
   onStatus('Downloading + loading the MiniLM model in your browser (first check only, ~25 MB)…');
-  extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { quantized: true });
+  try {
+    extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { quantized: true });
+  } catch (e) {
+    // One retry — a dropped connection during the ~25 MB download is the
+    // most common first-load failure on mobile networks.
+    onStatus('Model download hiccup — retrying…');
+    extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { quantized: true });
+  }
   $('modelbar').style.display = 'none';
 }
 
@@ -181,6 +193,7 @@ $('go').onclick = async () => {
   if (!title || !abstract) { alert('Enter both a title and an abstract.'); return; }
   $('go').disabled = true;
   const status = t => { $('status').textContent = t; };
+  let failed = false;
   try {
     await loadModel(status);
     status('Embedding your idea…');
@@ -229,8 +242,11 @@ $('go').onclick = async () => {
       ${(m.shared_terms && m.shared_terms.length) ? `<div style="margin-top:4px">${m.shared_terms.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`).join('') || '<p>No matches found.</p>';
     $('result').classList.remove('hidden');
   } catch (e) {
+    failed = true;
     console.error(e);
-    alert('Something went wrong loading the model — check your connection and try again.');
+    const msg = (e && e.message) ? e.message : String(e);
+    status('Error: ' + msg);
+    alert('Something went wrong: ' + msg + '\n\nTips: open this page in Chrome (not inside WhatsApp/another app), turn Brave Shields down for this site, and use a stable connection — the first load downloads a ~25 MB model.');
   }
-  $('go').disabled = false; status('');
+  $('go').disabled = false; if (!failed) status('');
 };
