@@ -1,18 +1,23 @@
 // Project Idea Novelty Checker — static (GitHub Pages) version.
-// Mirrors the FastAPI server's scoring exactly for the department corpus:
-//   query text = "{title}. {abstract}", L2-normalised MiniLM embeddings,
-//   cosine = dot product, novelty = round(100*(1-max_similarity),1) clamped,
-//   duplicate threshold 0.55, same verdict / explanation wording.
+// Evidence base: LIVE research papers + GitHub, searched from the browser.
+// (No department corpus in this version — dept checking lives in the server
+// version and activates with the real department project archive.)
+// Scoring mirrors the FastAPI server: query text = "{title}. {abstract}",
+// L2-normalised MiniLM embeddings, cosine = dot product,
+// novelty = round(100*(1-max_similarity),1) clamped, duplicate threshold
+// 0.55, same verdict bands and explanation wording pattern.
 import { pipeline } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
 
 const DUPLICATE_THRESHOLD = 0.55; // operating point from the 60-pair evaluation
 const STOPWORDS = new Set("a an the of for to in on and or with using use used based system systems application app project model models data user users time one two new also can will helps help early many much different inside within among across via per".split(" "));
 
 const $ = id => document.getElementById(id);
-let deptData = null;   // [{title, abstract, year, embedding:[384]}]
-let deptVecs = null;   // Float32Array flat, 36 x 384
 let extractor = null;  // transformers.js pipeline
 const DIM = 384;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 function sharedTerms(queryText, matchText, n = 6) {
   // Port of app/main.py shared_terms()
@@ -31,14 +36,6 @@ function verdictFor(score) {
   return "Low Novelty — very similar work already exists";
 }
 
-async function loadDept() {
-  if (deptData) return;
-  const r = await fetch('dept_data.json');
-  deptData = await r.json();
-  deptVecs = new Float32Array(deptData.length * DIM);
-  deptData.forEach((p, i) => deptVecs.set(p.embedding, i * DIM));
-}
-
 async function loadModel(onStatus) {
   if (extractor) return;
   $('modelbar').style.display = 'block';
@@ -52,60 +49,130 @@ async function embed(text) {
   return out.data; // Float32Array(384), L2-normalised
 }
 
-function deptSims(qv) {
-  const sims = new Array(deptData.length);
-  for (let i = 0; i < deptData.length; i++) {
-    let s = 0; const off = i * DIM;
-    for (let j = 0; j < DIM; j++) s += qv[j] * deptVecs[off + j];
-    sims[i] = s;
-  }
-  return sims;
+async function embedBatch(texts) {
+  // One batched pass; returns array of Float32Array(384), L2-normalised.
+  if (!texts.length) return [];
+  const out = await extractor(texts, { pooling: 'mean', normalize: true });
+  const vecs = [];
+  for (let i = 0; i < texts.length; i++) vecs.push(out.data.slice(i * DIM, (i + 1) * DIM));
+  return vecs;
 }
 
-function density(sims) {
-  // Port of DeptIndex.density() in app/indexer.py
-  const k = 5;
-  const order = sims.map((s, i) => [s, i]).sort((a, b) => b[0] - a[0]);
-  const top = order.slice(0, k);
-  const local = top.reduce((a, [s]) => a + s, 0) / (top.length || 1);
-  const neigh = top.map(([, i]) => {
-    const off = i * DIM;
-    const s = deptData.map((_, j) => {
-      let d = 0; const o2 = j * DIM;
-      for (let t = 0; t < DIM; t++) d += deptVecs[off + t] * deptVecs[o2 + t];
-      return j === i ? -1.0 : d;
+function cosine(qv, v) {
+  let s = 0; for (let j = 0; j < DIM; j++) s += qv[j] * v[j];
+  return s;
+}
+
+async function rerank(candidates, qv, keep = 3) {
+  // Embed every candidate ("{title}. {abstract}", title alone when no
+  // abstract) and keep the top-`keep` by cosine — same as the server flow.
+  const pool = candidates.filter(c => c.title);
+  if (!pool.length) return [];
+  const vecs = await embedBatch(pool.map(c => c.abstract ? `${c.title}. ${c.abstract}` : c.title));
+  return pool.map((c, i) => ({ ...c, similarity: Math.round(cosine(qv, vecs[i]) * 10000) / 10000 }))
+    .sort((a, b) => b.similarity - a.similarity).slice(0, keep);
+}
+
+function keywords(title, n = 6) {
+  return (title.toLowerCase().match(/[a-z]{3,}/g) || []).filter(w => !STOPWORDS.has(w)).slice(0, n);
+}
+
+// ---- Live sources. Each returns raw candidates and fails soft. ----
+
+async function fetchOpenAlex(title) {
+  try {
+    const q = encodeURIComponent(title);
+    const r = await fetch(`https://api.openalex.org/works?search=${q}&per-page=10`);
+    if (!r.ok) return [];
+    const d = await r.json();
+    return (d.results || []).map(w => {
+      let abstract = '';
+      const inv = w.abstract_inverted_index;
+      if (inv) {
+        const words = [];
+        for (const [word, positions] of Object.entries(inv))
+          for (const p of positions) words[p] = word;
+        abstract = words.join(' ');
+      }
+      return {
+        source: 'OpenAlex', title: w.title || w.display_name || '', abstract,
+        year: w.publication_year ?? null,
+        venue: w.primary_location?.source?.display_name || null,
+        url: w.doi || w.primary_location?.landing_page_url || w.id || null,
+      };
     });
-    s.sort((a, b) => a - b);
-    const topk = s.slice(-k);
-    return topk.reduce((a, v) => a + v, 0) / (topk.length || 1);
-  });
-  const neighbour = neigh.length ? neigh.reduce((a, v) => a + v, 0) / neigh.length : 0;
-  return {
-    local_crowding: Math.round(local * 10000) / 10000,
-    neighbour_density: Math.round(neighbour * 10000) / 10000,
-    crowdedness_score: Math.round(Math.max(0, Math.min(100, (1 - local) * 100)) * 10) / 10,
-  };
+  } catch (e) { return []; }
 }
 
-async function githubMatches(title, qv) {
-  // Bonus: live GitHub repo search (CORS-open API), embedded with the same
-  // model, re-ranked by cosine — top 3, like the server. Fails soft.
+async function fetchSemanticScholar(title) {
+  try {
+    const q = encodeURIComponent(title);
+    const r = await fetch(`https://api.semanticscholar.org/graph/v1/paper/search?query=${q}&limit=10&fields=title,abstract,year,venue,url,externalIds`);
+    if (!r.ok) return [];
+    const d = await r.json();
+    return (d.data || []).map(p => ({
+      source: 'Semantic Scholar', title: p.title || '', abstract: p.abstract || '',
+      year: p.year ?? null, venue: p.venue || null, url: p.url || null,
+    }));
+  } catch (e) { return []; }
+}
+
+async function fetchCrossref(title, abstract) {
+  // Crossref indexes IEEE-venue papers (IEEE Xplore's own API needs a paid
+  // key), so this is the channel through which IEEE papers surface.
+  try {
+    const q = encodeURIComponent(`${title} ${(abstract || '').slice(0, 200)}`);
+    const r = await fetch(`https://api.crossref.org/works?query.bibliographic=${q}&rows=10&select=title,abstract,container-title,URL,DOI,published,issued`);
+    if (!r.ok) return [];
+    const d = await r.json();
+    return (d.message?.items || []).map(it => ({
+      source: 'Crossref (incl. IEEE venues)',
+      title: (it.title && it.title[0]) || '',
+      abstract: (it.abstract || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+      year: it.published?.['date-parts']?.[0]?.[0] ?? it.issued?.['date-parts']?.[0]?.[0] ?? null,
+      venue: (it['container-title'] && it['container-title'][0]) || null,
+      url: it.URL || (it.DOI ? `https://doi.org/${it.DOI}` : null),
+    }));
+  } catch (e) { return []; }
+}
+
+async function fetchArxiv(title) {
+  // arXiv's API may be blocked by CORS in some browsers — fail soft silently.
+  try {
+    const kws = keywords(title);
+    if (!kws.length) return [];
+    const q = encodeURIComponent(kws.map(k => `all:${k}`).join(' AND '));
+    const r = await fetch(`https://export.arxiv.org/api/query?search_query=${q}&start=0&max_results=8`);
+    if (!r.ok) return [];
+    const xml = new DOMParser().parseFromString(await r.text(), 'text/xml');
+    const entries = xml.getElementsByTagName('entry');
+    const out = [];
+    for (const e of entries) {
+      const get = tag => e.getElementsByTagName(tag)[0]?.textContent?.trim().replace(/\s+/g, ' ') || '';
+      const idUrl = get('id');
+      const published = get('published');
+      out.push({
+        source: 'arXiv', title: get('title'), abstract: get('summary'),
+        year: published ? new Date(published).getFullYear() : null,
+        venue: null, url: idUrl || null,
+      });
+    }
+    return out;
+  } catch (e) { return []; }
+}
+
+async function fetchGithub(title) {
   try {
     const q = encodeURIComponent(title);
     const r = await fetch(`https://api.github.com/search/repositories?q=${q}&per_page=10`,
       { headers: { 'Accept': 'application/vnd.github+json' } });
     if (!r.ok) return [];
     const d = await r.json();
-    const items = (d.items || []).filter(x => x.description || x.name);
-    if (!items.length) return [];
-    const vecs = [];
-    for (const it of items) vecs.push(await embed(`${it.name}. ${it.description || ''}`));
-    return items.map((it, idx) => {
-      let s = 0; for (let j = 0; j < DIM; j++) s += qv[j] * vecs[idx][j];
-      return { source: 'GitHub', title: it.full_name, abstract: it.description || '',
-               year: it.created_at ? new Date(it.created_at).getFullYear() : null,
-               url: it.html_url, similarity: Math.round(s * 10000) / 10000 };
-    }).sort((a, b) => b.similarity - a.similarity).slice(0, 3);
+    return (d.items || []).filter(x => x.description || x.name).map(it => ({
+      source: 'GitHub', title: it.full_name, abstract: it.description || '',
+      year: it.created_at ? new Date(it.created_at).getFullYear() : null,
+      venue: null, url: it.html_url,
+    }));
   } catch (e) { return []; }
 }
 
@@ -115,28 +182,31 @@ $('go').onclick = async () => {
   $('go').disabled = true;
   const status = t => { $('status').textContent = t; };
   try {
-    status('Loading department corpus…');
-    await loadDept();
     await loadModel(status);
     status('Embedding your idea…');
     const queryText = `${title}. ${abstract}`;
     const qv = await embed(queryText);
-    const sims = deptSims(qv);
-    const order = sims.map((s, i) => [s, i]).sort((a, b) => b[0] - a[0]);
-    let matches = order.slice(0, 5).map(([s, i]) => ({
-      source: 'Department', title: deptData[i].title, abstract: deptData[i].abstract,
-      year: deptData[i].year ?? null, url: null, similarity: Math.round(s * 10000) / 10000,
+
+    const sources = [
+      ['OpenAlex', () => fetchOpenAlex(title)],
+      ['Semantic Scholar', () => fetchSemanticScholar(title)],
+      ['Crossref (incl. IEEE venues)', () => fetchCrossref(title, abstract)],
+      ['arXiv', () => fetchArxiv(title)],
+    ];
+    if ($('ext').checked) sources.push(['GitHub', () => fetchGithub(title)]);
+
+    status('Searching live papers + GitHub…');
+    const fetched = await Promise.all(sources.map(async ([name, fn]) => {
+      try { return await fn(); } catch (e) { return []; }
     }));
-    if ($('ext').checked) {
-      status('Searching GitHub live…');
-      matches = matches.concat(await githubMatches(title, qv));
-    }
+    status('Ranking closest matches…');
+    let matches = [];
+    for (const cands of fetched) matches = matches.concat(await rerank(cands, qv, 3));
     matches.sort((a, b) => b.similarity - a.similarity);
     for (const m of matches) m.shared_terms = sharedTerms(queryText, `${m.title}. ${m.abstract || ''}`);
 
     const maxSim = matches.length ? matches[0].similarity : 0.0;
     const score = Math.round(Math.max(0, Math.min(100, (1 - maxSim) * 100)) * 10) / 10;
-    const dens = density(sims);
     const top = matches[0];
     let explanation;
     if (top && maxSim >= DUPLICATE_THRESHOLD) {
@@ -146,25 +216,21 @@ $('go').onclick = async () => {
     } else {
       explanation = "No prior work retrieved from any source.";
     }
-    if (dens.local_crowding >= 0.35) {
-      explanation += ` Note: the topic area itself is crowded — average similarity to the 5 nearest department projects is ${Math.round(dens.local_crowding * 100)}%, so the proposal must state its difference explicitly.`;
-    }
 
     $('score').textContent = score;
     $('verdict').textContent = verdictFor(score);
     const col = score >= 70 ? '#2ecc71' : score >= 45 ? '#f5b942' : '#e74c3c';
     $('fill').style.width = score + '%'; $('fill').style.background = col; $('score').style.color = col;
     $('explain').textContent = 'Why this verdict: ' + explanation;
-    $('density').textContent = `Topic crowdedness check — uncrowdedness score ${dens.crowdedness_score}/100 (avg similarity to 5 nearest department projects: ${Math.round((dens.local_crowding || 0) * 100)}%). High crowding means the area is heavily worked even without one exact duplicate.`;
-    $('matches').innerHTML = matches.map(m => `
+    $('matches').innerHTML = matches.slice(0, 12).map(m => `
       <div class="match"><span class="sim" style="color:${m.similarity >= 0.7 ? '#e74c3c' : m.similarity >= 0.45 ? '#f5b942' : '#2ecc71'}">${Math.round(m.similarity * 100)}% similar</span>
-      <span class="src">${m.source}${m.year ? ' · ' + m.year : ''}</span><b>${m.url ? `<a href="${m.url}" target="_blank" rel="noopener">${m.title}</a>` : m.title}</b>
-      <div class="abs">${(m.abstract || '').slice(0, 220)}</div>
-      ${(m.shared_terms && m.shared_terms.length) ? `<div style="margin-top:4px">${m.shared_terms.map(t => `<span class="chip">${t}</span>`).join('')}</div>` : ''}</div>`).join('') || '<p>No matches found.</p>';
+      <span class="src">${esc(m.source)}${m.year ? ' · ' + esc(m.year) : ''}${m.venue ? ' · ' + esc(m.venue) : ''}</span><b>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a>` : esc(m.title)}</b>
+      <div class="abs">${esc((m.abstract || '').slice(0, 220))}</div>
+      ${(m.shared_terms && m.shared_terms.length) ? `<div style="margin-top:4px">${m.shared_terms.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`).join('') || '<p>No matches found.</p>';
     $('result').classList.remove('hidden');
   } catch (e) {
     console.error(e);
-    alert('Something went wrong loading the model or corpus — check your connection and try again.');
+    alert('Something went wrong loading the model — check your connection and try again.');
   }
   $('go').disabled = false; status('');
 };

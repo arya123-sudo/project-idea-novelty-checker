@@ -45,6 +45,7 @@
     <div class="row">
       <button id="go">Check Novelty</button>
       <label class="chk"><input type="checkbox" id="ext" checked style="width:auto"> Also search GitHub live (in-browser)</label>
+      <span class="chk" style="width:100%">Live sources searched on every check: arXiv · OpenAlex · Semantic Scholar · Crossref (incl. IEEE venues)</span>
       <span id="status" class="chk"></span>
     </div>
   </div>
@@ -55,12 +56,12 @@
       <div style="flex:1;min-width:220px"><div class="verdict" id="verdict"></div><div class="bar"><div class="fill" id="fill"></div></div></div>
     </div>
     <div id="explain" style="background:#12172e;border:1px solid #2c3355;border-radius:8px;padding:12px 14px;margin-top:16px;font-size:14px;line-height:1.5"></div>
-    <div id="density" style="margin-top:10px;font-size:13px;color:#9aa3c0"></div>
     <h3 style="margin:20px 0 4px">Closest Matches</h3>
     <div id="matches"></div>
   </div>
   <p class="note">Semantic matching with Sentence-Transformers (all-MiniLM-L6-v2) — paraphrased duplicates are caught even when keywords differ.<br>
-  <b>How this page works:</b> the department check runs <b>fully in your browser</b> with the same MiniLM model as the server version — your idea text never leaves your device for the department comparison. Live external sources (arXiv, GitHub, Semantic Scholar, OpenAlex) are part of the server version; this static version checks the department corpus and, optionally, live GitHub search only.</p>
+  <b>How this page works:</b> this page checks your idea against <b>live research papers</b> — arXiv, OpenAlex, Semantic Scholar and Crossref (which indexes IEEE venues) — <b>and GitHub</b>, searched live from your browser and re-ranked with the same MiniLM model as the server version.<br>
+  Department-corpus checking is available in the server version and activates when the department provides its real project archive; this page checks live published research and code instead.</p>
 </div>
 <script type="module" src="app.js"></script>
 </body>
