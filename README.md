@@ -2,8 +2,11 @@
 
 Mini Project — Department of AI & ML, Acharya Institute of Technology, Bengaluru
 
-## 🔴 Live Demo
-**https://project-idea-novelty-checker.onrender.com** — deployed on Render (free tier, ONNX SBERT backend). Note: the free instance sleeps when idle, so the first load can take ~30–60 s to wake; checks then run in ~1 s (dept) to ~15 s (with live arXiv + GitHub).
+## 🟢 Live Demo (GitHub Pages — always on)
+**https://arya123-sudo.github.io/project-idea-novelty-checker/** — a fully client-side version in `docs/`: the same `all-MiniLM-L6-v2` model runs **in the visitor's browser** (Transformers.js) against precomputed embeddings of the department corpus, with the same scoring, 0.55 duplicate threshold and verdicts as the server. No server, so no sleeping and no free-hours cap. First load downloads the model (~25 MB); checks then run locally in seconds. It also searches GitHub live from the browser.
+
+## 🔴 Server version (Render — currently suspended)
+**https://project-idea-novelty-checker.onrender.com** — full FastAPI version (ONNX SBERT backend + live arXiv, GitHub, Semantic Scholar and OpenAlex). Suspended since 24 Nov 2026 after the Render workspace hit its free-tier limit (750 instance-hours/month); expected to revive with the December reset. The GitHub Pages version above is the working demo meanwhile.
 
 **Team:** Arya R Yaligar (1AY24AI012) · Bhargav Raj (1AY24AI019) · D Bargav (1AY24AI028) · G Vajresh Shenoy (1AY24AI034)
 **Guide:** Mr. Praveen Arokiaraj, Assistant Professor, Dept. of AI & ML
