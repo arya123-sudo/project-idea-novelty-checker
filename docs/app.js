@@ -41,20 +41,57 @@ function verdictFor(score) {
   return "Low Novelty — very similar work already exists";
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function loadModel(onStatus) {
+  // No-op when the model is already loaded (e.g. background preload done).
   if (extractor) return;
-  $('modelbar').style.display = 'block';
-  onStatus('Downloading + loading the MiniLM model in your browser (first check only, ~25 MB)…');
-  try {
-    extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { quantized: true });
-  } catch (e) {
-    // One retry — a dropped connection during the ~25 MB download is the
-    // most common first-load failure on mobile networks.
-    onStatus('Model download hiccup — retrying…');
-    extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { quantized: true });
-  }
-  $('modelbar').style.display = 'none';
+  // One attempt in flight at a time: if preload and a click race, both
+  // callers share the same promise instead of downloading twice.
+  if (loadModel._inFlight) return loadModel._inFlight;
+  const run = (async () => {
+    $('modelbar').style.display = 'block';
+    // The ~25 MB model download is the most common first-load failure on
+    // mobile networks / in-app webviews, so try up to 3 times with
+    // increasing delays and say so in the status line each time.
+    const delays = [0, 1000, 3000];
+    let lastErr = null;
+    for (let i = 0; i < delays.length; i++) {
+      if (delays[i]) await sleep(delays[i]);
+      onStatus(i === 0
+        ? 'Downloading + loading the MiniLM model in your browser (first check only, ~25 MB)…'
+        : `Model download failed, retrying (${i + 1}/3)…`);
+      try {
+        extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { quantized: true });
+        $('modelbar').style.display = 'none';
+        return;
+      } catch (e) {
+        lastErr = e;
+        console.error('Model load attempt', i + 1, 'failed:', e);
+      }
+    }
+    $('modelbar').style.display = 'none';
+    throw new Error('Could not download the MiniLM model — check your connection and try again');
+  })();
+  loadModel._inFlight = run;
+  try { await run; } finally { loadModel._inFlight = null; }
 }
+
+// Load the model in the background as soon as the page loads, so it is
+// usually already ready when the user taps Check Novelty. A preload
+// failure must NOT alert — just say so in the status line and let the
+// click handler retry.
+function preloadModel() {
+  const status = t => { const el = $('status'); if (el) el.textContent = t; };
+  status('Loading the model in the background…');
+  loadModel(status).then(() => {
+    status('Model ready — enter a title and abstract and tap Check Novelty.');
+  }).catch(() => {
+    status("Model didn't load yet — it will retry when you tap Check Novelty.");
+  });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', preloadModel);
+else preloadModel();
 
 async function embed(text) {
   const out = await extractor(text, { pooling: 'mean', normalize: true });
@@ -192,6 +229,8 @@ $('go').onclick = async () => {
   const title = $('title').value.trim(), abstract = $('abstract').value.trim();
   if (!title || !abstract) { alert('Enter both a title and an abstract.'); return; }
   $('go').disabled = true;
+  const errEl0 = $('err');
+  if (errEl0) { errEl0.textContent = ''; errEl0.classList.add('hidden'); }
   const status = t => { $('status').textContent = t; };
   let failed = false;
   try {
@@ -214,7 +253,12 @@ $('go').onclick = async () => {
     }));
     status('Ranking closest matches…');
     let matches = [];
-    for (const cands of fetched) matches = matches.concat(await rerank(cands, qv, 3));
+    for (const cands of fetched) {
+      // One source's ranking must never sink the whole check — skip its
+      // candidates and keep the rest.
+      try { matches = matches.concat(await rerank(cands, qv, 3)); }
+      catch (e) { console.error('Rerank failed for one source, skipping it:', e); }
+    }
     matches.sort((a, b) => b.similarity - a.similarity);
     for (const m of matches) m.shared_terms = sharedTerms(queryText, `${m.title}. ${m.abstract || ''}`);
 
@@ -244,9 +288,18 @@ $('go').onclick = async () => {
   } catch (e) {
     failed = true;
     console.error(e);
+    const modelMissing = !extractor;
     const msg = (e && e.message) ? e.message : String(e);
-    status('Error: ' + msg);
-    alert('Something went wrong: ' + msg + '\n\nTips: open this page in Chrome (not inside WhatsApp/another app), turn Brave Shields down for this site, and use a stable connection — the first load downloads a ~25 MB model.');
+    const detail = modelMissing
+      ? `${msg}. The model download failed — open this page in Chrome (not inside WhatsApp, Instagram or another app), use stable Wi-Fi, then tap Check Novelty again.`
+      : `${msg}. The search/ranking step failed — please tap Check Novelty again to retry.`;
+    // Show the failure IN THE PAGE (status + a visible error line under
+    // the button) as well as in the alert — the old alert-only message
+    // vanished with nothing left on screen.
+    status('Error: ' + detail);
+    const errEl = $('err');
+    if (errEl) { errEl.textContent = detail; errEl.classList.remove('hidden'); }
+    alert('Something went wrong: ' + detail);
   }
   $('go').disabled = false; if (!failed) status('');
 };
