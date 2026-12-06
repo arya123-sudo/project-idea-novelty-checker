@@ -33,6 +33,20 @@ Each check takes ~1–3 min on CPU (live fetching + embedding + reranking).
 Optional: `GEMINI_API_KEY=... python -m app.main` enables Gemini explanations.
 `DATABASE_URL=postgresql://... python -m app.main` switches history storage to PostgreSQL.
 
+## Deployment (6 Dec 2026)
+- **Hugging Face Space (ZeroGPU, free): https://huggingface.co/spaces/Aryayaliga1212/novelty-checker-v2**
+  Live app: https://aryayaliga1212-novelty-checker-v2.hf.space — Gradio front-end in `space/`
+  (same engine; the check runs as a `@spaces.GPU` function, duration capped at 240s —
+  ZeroGPU rejects longer requests).
+- **Honest limits, learned by testing:** the Space does not expire and has no monthly
+  hours meter (unlike Render free), but it **sleeps after ~48h idle** and free ZeroGPU
+  runs on a **small daily quota**. In live testing on 6 Dec 2026 the page loaded and a
+  check started, but the quota was exhausted during the first cold-start model load
+  ("You have exceeded your ZeroGPU runs limit") — so treat the link as a few-runs-a-day
+  demo, best driven by the owner while logged in. A quota-sipping restructure (preload
+  models outside the GPU window, batch the dimension math) is the known next step.
+- v1 remains the always-on public demo (Render + GitHub Pages). Nothing here replaces it yet.
+
 ## Verified (6 Dec 2026, real browser)
 Attendance duplicate test → **Novelty 38/100, Low Novelty**; closest match
 "Smart Attendance System using Face Recognition" (our dataset) with 5-dimension

@@ -1,0 +1,7 @@
+gradio
+spaces
+sentence-transformers
+faiss-cpu
+rank_bm25
+networkx
+requests
