@@ -41,7 +41,7 @@ See `EXPLANATION.md` for the pitch, technique justifications and viva Q&A, and `
 
 Verdicts: `>=70` Highly Novel · `45–69` Moderately Novel — differentiate clearly · `<45` Low Novelty — very similar work exists
 
-## Architecture (as in synopsis)
+## Architecture — v1 (as in synopsis)
 ```
 New Idea (Title + Abstract)
         ↓
@@ -54,6 +54,41 @@ Cosine Similarity Score
 Novelty Verdict + Closest Matches
 ```
 Backend: **FastAPI** · Evaluation: **ROC-AUC, Precision, Recall, F1** on labeled similar/different pairs
+
+## Architecture — own-model track
+```
+Team creates dataset: 100 ideas + 150 labelled pairs (similar / different)
+        ↓
+Fine-tune all-MiniLM-L6-v2 on the pairs (contrastive cosine-similarity loss)
+        ↓
+Trained model embeds the 100-idea dataset → FAISS index
+        ↓
+New Idea → embedded by OUR trained model → cosine vs dataset
+        ↓
+Novelty Score + Closest Matches (from our own dataset only)
+```
+The point of this track: the dataset and the model weights are the team's own work, so the analysis is based on something they built and can explain end-to-end — data creation, pair labelling, training, evaluation.
+
+## Architecture — prototype v2 (hybrid retrieval)
+```
+New Idea (Title + Abstract)
+        ↓
+Candidate pool: own 100-idea dataset + live papers (OpenAlex / Semantic Scholar /
+Crossref / arXiv) + GitHub
+        ↓
+Two retrievers in parallel:
+  • Dense — BGE-M3 embeddings → FAISS        • Keyword — BM25
+        ↓
+Reciprocal Rank Fusion (k=60) merges both rankings
+        ↓
+BGE cross-encoder reranker re-scores the top 12 → top 5
+        ↓
+5-dimension comparison vs the closest matches:
+Problem · Method · Technology · Features · Contribution
+        ↓
+Estimated Novelty Indicator (0–100) + per-dimension overlap + evidence
+```
+Backend: **FastAPI** (Gradio front-end for the hosted Space) · History in SQLite/PostgreSQL · Knowledge graph (NetworkX) and trend chart in the full app. Unlike v1, the indicator is **not** `100 − cosine`: it is a weighted blend of the five dimension overlaps, so an idea can share a problem yet differ in method and still score as differentiated.
 
 > Honest fallback: if `sentence-transformers` is not installed, the app automatically falls back to TF-IDF embeddings so the demo still runs offline. Install the full requirements to use SBERT (the synopsis model).
 
