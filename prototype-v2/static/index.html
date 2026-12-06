@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Novelty Checker v2 — Hybrid BGE-M3 Engine</title>
+<script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+<style>
+  body{font-family:system-ui,Arial,sans-serif;background:#0f1420;color:#e8ecf4;margin:0;padding:24px}
+  .wrap{max-width:860px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 4px}
+  .badge{display:inline-block;background:#14532d;color:#bbf7d0;padding:4px 12px;border-radius:999px;font-size:13px;margin:8px 0 18px}
+  .badge2{background:#1e3a5f;color:#bfdbfe}
+  label{font-weight:600;display:block;margin:14px 0 6px}
+  input,textarea{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #2b3648;background:#161d2e;color:#e8ecf4;font-size:15px}
+  button{margin-top:16px;background:#2563eb;color:#fff;border:0;padding:12px 26px;border-radius:10px;font-size:16px;cursor:pointer}
+  button:disabled{opacity:.6}
+  .card{background:#161d2e;border:1px solid #2b3648;border-radius:14px;padding:18px;margin-top:20px}
+  .score{font-size:52px;font-weight:800}
+  .dim{margin:8px 0}
+  .dim span{display:inline-block;width:170px;font-size:14px}
+  .bar{display:inline-block;vertical-align:middle;width:55%;height:12px;background:#2b3648;border-radius:6px;overflow:hidden}
+  .bar i{display:block;height:100%;background:#f59e0b}
+  .match{border-top:1px solid #2b3648;padding:12px 0}
+  .match b{font-size:16px}
+  .meta{color:#9fb0cc;font-size:13px}
+  a{color:#7db4ff}
+  #status{margin-top:14px;color:#9fb0cc}
+  svg text{fill:#e8ecf4;font-size:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Project Idea Novelty Checker — v2</h1>
+  <div class="badge">Hybrid engine: BGE-M3 + BM25 + FAISS + RRF + BGE Reranker</div>
+  <div class="badge badge2">5-dimension analysis · multi-source · our dataset + papers + GitHub</div>
+
+  <label>Project Title</label>
+  <input id="title" placeholder="e.g. Automatic Classroom Attendance using Facial Recognition">
+  <label>Abstract / Description</label>
+  <textarea id="abstract" rows="5" placeholder="Describe the idea, the problem it solves, method and features..."></textarea>
+  <button id="btn" onclick="run()">Analyse Novelty</button>
+  <div id="status"></div>
+  <div id="out"></div>
+</div>
+
+<script>
+const DIM_LABEL = {problem:"Problem overlap", method:"Method overlap", technology:"Technology overlap", features:"Feature overlap", contribution_overlap:"Contribution overlap"};
+function bars(dims){
+  return Object.keys(DIM_LABEL).map(k=>{
+    const v = Math.round((dims[k]||0)*100);
+    return `<div class="dim"><span>${DIM_LABEL[k]}</span><div class="bar"><i style="width:${v}%"></i></div> ${v}%</div>`;
+  }).join("");
+}
+function drawGraph(g){
+  const W=820,H=340,cx=W/2,cy=H/2;
+  const nodes=g.nodes, pos={};
+  nodes.forEach((n,i)=>{ if(n.id==="YOU"){pos[n.id]=[cx,cy];} });
+  const others=nodes.filter(n=>n.id!=="YOU");
+  others.forEach((n,i)=>{ const a=2*Math.PI*i/others.length; const r=n.type==="match"?120:165; pos[n.id]=[cx+r*Math.cos(a), cy+r*Math.sin(a)]; });
+  let s=`<svg width="100%" viewBox="0 0 ${W} ${H}">`;
+  g.edges.forEach(e=>{ const a=pos[e.source],b=pos[e.target]; if(a&&b) s+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#3b4a63"/>`; });
+  nodes.forEach(n=>{ const p=pos[n.id]; const col=n.type==="query"?"#2563eb":(n.type==="match"?"#b45309":"#14532d");
+    s+=`<circle cx="${p[0]}" cy="${p[1]}" r="${n.type==="term"?14:20}" fill="${col}"/><text x="${p[0]}" y="${p[1]+34}" text-anchor="middle">${(n.label||"").slice(0,26)}</text>`; });
+  return s+"</svg>";
+}
+async function run(){
+  const btn=document.getElementById("btn"), st=document.getElementById("status"), out=document.getElementById("out");
+  const title=document.getElementById("title").value.trim(), abstract=document.getElementById("abstract").value.trim();
+  if(!title||!abstract){ st.textContent="Please enter both a title and an abstract."; return; }
+  btn.disabled=true; st.textContent="Running hybrid search (BGE-M3 + BM25 + RRF), reranking, comparing 5 dimensions..."; out.innerHTML="";
+  try{
+    const r=await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title,abstract})});
+    const d=await r.json();
+    st.textContent="";
+    let h=`<div class="card"><div class="score">${d.novelty_indicator}<span style="font-size:20px">/100</span></div>
+      <div style="font-size:19px">Estimated Novelty — ${d.verdict}</div>
+      <div class="meta">Compared against ${d.coverage.total_compared} works (${d.coverage.corpus_ideas} from our dataset + ${d.coverage.live_docs} live). Sources OK: ${d.sources_ok.join(", ")||"none"}${d.sources_failed.length? " · failed: "+d.sources_failed.join(", "):""}</div>
+      <p>${d.explanation}</p><div class="meta">Explanation: ${d.explanation_source} · <a href="/api/report/${d.check_id}" target="_blank">Download report</a></div></div>`;
+    if(d.best_match){
+      h+=`<div class="card"><h3 style="margin-top:0">Closest match — 5-dimension overlap</h3><b>${d.best_match.title}</b>
+        <div class="meta">${d.best_match.source}${d.best_match.venue?" · "+d.best_match.venue:""}${d.best_match.year?" · "+d.best_match.year:""}</div>${bars(d.best_match.dimensions)}</div>`;
+    }
+    h+=`<div class="card"><h3 style="margin-top:0">Top matches (reranked)</h3>` + d.matches.map(m=>
+      `<div class="match"><b>${m.title}</b> <span class="meta">[${m.source}${m.venue?" · "+m.venue:""}${m.year?" · "+m.year:""}]</span><br>
+       <span class="meta">semantic ${Math.round(m.semantic_similarity*100)}% · rerank ${Math.round(m.rerank_score*100)}% · overall overlap ${Math.round(m.overall_overlap*100)}%</span>
+       ${m.url?`<br><a href="${m.url}" target="_blank">${m.url}</a>`:""}</div>`).join("") + `</div>`;
+    h+=`<div class="card"><h3 style="margin-top:0">Research trend (live papers by year)</h3><div id="trend"></div></div>`;
+    h+=`<div class="card"><h3 style="margin-top:0">Knowledge graph — idea ↔ matches ↔ shared methods/tech</h3>${drawGraph(d.graph)}</div>`;
+    out.innerHTML=h;
+    if(d.trend && d.trend.length){
+      if(window.Plotly){
+        Plotly.newPlot("trend",[{x:d.trend.map(t=>t.year),y:d.trend.map(t=>t.papers),type:"bar",marker:{color:"#2563eb"}}],
+          {paper_bgcolor:"#161d2e",plot_bgcolor:"#161d2e",font:{color:"#e8ecf4"},margin:{t:10,b:40,l:40,r:10},height:240});
+      } else {
+        const mx=Math.max(...d.trend.map(t=>t.papers));
+        document.getElementById("trend").innerHTML = d.trend.map(t=>
+          `<div class="dim"><span>${t.year}</span><div class="bar"><i style="width:${Math.round(t.papers/mx*100)}%;background:#2563eb"></i></div> ${t.papers} papers</div>`).join("");
+      }
+    } else { document.getElementById("trend").innerHTML='<span class="meta">No dated live papers in this run.</span>'; }
+  }catch(e){ st.textContent="Error: "+e.message; }
+  btn.disabled=false;
+}
+</script>
+</body>
+</html>
