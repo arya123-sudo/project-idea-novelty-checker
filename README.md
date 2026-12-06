@@ -3,18 +3,34 @@
 Mini Project — Department of AI & ML, Acharya Institute of Technology, Bengaluru
 
 ## 🟢 Live Demo (GitHub Pages — always on)
-**https://arya123-sudo.github.io/project-idea-novelty-checker/** — a fully client-side version in `docs/`: the same `all-MiniLM-L6-v2` model runs **in the visitor's browser** (Transformers.js) against precomputed embeddings of the department corpus, with the same scoring, 0.55 duplicate threshold and verdicts as the server. No server, so no sleeping and no free-hours cap. First load downloads the model (~25 MB); checks then run locally in seconds. It also searches GitHub live from the browser.
+**https://arya123-sudo.github.io/project-idea-novelty-checker/** — a fully client-side version in `docs/`: the same `all-MiniLM-L6-v2` model runs **in the visitor's browser** (Transformers.js) and checks the idea against **live research papers and GitHub** (OpenAlex, Semantic Scholar, Crossref — including IEEE-venue papers — arXiv, GitHub), with the same scoring, 0.55 duplicate threshold and verdicts as the server. No server, so no sleeping and no free-hours cap. First load downloads the model (~25 MB); checks then run locally in seconds.
+*Honest note: the Pages version does not check a department corpus — the department's real project archive has not been supplied yet, so no department-level claim is made for it. The server version below carries a 36-project sample corpus.*
 
-## 🔴 Server version (Render — currently suspended)
-**https://project-idea-novelty-checker.onrender.com** — full FastAPI version (ONNX SBERT backend + live arXiv, GitHub, Semantic Scholar and OpenAlex). Suspended since 24 Nov 2026 after the Render workspace hit its free-tier limit (750 instance-hours/month); expected to revive with the December reset. The GitHub Pages version above is the working demo meanwhile.
+## 🟢 Server version (Render — live)
+**https://project-idea-novelty-checker.onrender.com** — full FastAPI version (ONNX SBERT backend + live arXiv, GitHub, Semantic Scholar and OpenAlex + the 36-project sample corpus). It was suspended on 24 Nov 2026 when the Render workspace hit its free-tier limit (750 instance-hours/month) and **recovered on 1 Dec 2026** with the monthly reset. Free tier means it can suspend again if the monthly hours run out; the Pages version above is the always-on fallback.
 
 **Team:** Arya R Yaligar (1AY24AI012) · Bhargav Raj (1AY24AI019) · D Bargav (1AY24AI028) · G Vajresh Shenoy (1AY24AI034)
 **Guide:** Mr. Praveen Arokiaraj, Assistant Professor, Dept. of AI & ML
 
+## Also in this repo (built 6 Dec 2026)
+
+### `own-model-track/` — our own dataset + our own trained model
+Built on the guide's feedback that a resume-worthy project needs a self-made dataset and a self-trained model, not only APIs and ready datasets. The original prototype above is untouched.
+- **Own dataset:** 100 project ideas created by the team (36 seed + 64 brainstormed, source-labelled) + 150 labelled similar/different pairs (75/75, including 45 hand-written paraphrases).
+- **Own model:** `all-MiniLM-L6-v2` fine-tuned by the team on those pairs (contrastive cosine-similarity loss, 4 epochs, final train loss 0.046). It is a fine-tuned language model (Sentence-BERT encoder) — not an LLM built from scratch, and it is not claimed as one.
+- **Result:** on all 150 pairs, the fine-tuned model widened the similar-vs-different separation gap from 0.573 → 0.767 (+34%) and the class safety margin 0.146 → 0.333 (2.3×) over the pretrained model. See `own-model-track/RESULTS.md` and `MODEL_CARD.md` (the 87 MB weights file is not on GitHub due to size limits; it is available on request).
+- A standalone demo (`own-model-track/demo/`) runs the fine-tuned model over the 100-idea dataset — verified: a face-recognition attendance duplicate scores **Novelty 9.2 (Low Novelty)**, top match 90.8%.
+
+### `prototype-v2/` — hybrid-retrieval upgrade (experimental)
+A second-generation engine: **BGE-M3 embeddings + BM25 + FAISS → Reciprocal Rank Fusion → BGE cross-encoder reranking → 5-dimension comparison** (Problem / Method / Technology / Features / Contribution) producing an estimated novelty indicator, over the team's own 100-idea dataset + live OpenAlex / Semantic Scholar / Crossref / arXiv / GitHub.
+- **Verified locally in a real browser:** attendance duplicate → **Novelty 38/100 (Low Novelty)**, closest match the dataset's face-recognition attendance project, dimensions Problem 79% / Method 36% / Technology 67% / Features 61% / Contribution 75%.
+- **Hosting status (honest):** the models total ~3.4 GB and need a GPU, which no free tier offers reliably. A free Hugging Face ZeroGPU Space exists (https://huggingface.co/spaces/Aryayaliga1212/novelty-checker-v2) but free ZeroGPU quota is only a few minutes a day, so it is a limited demo link, not an always-on one. v2 runs dependably on a laptop.
+- **Decision rule:** v1 (above) remains the main version; v2 is adopted only if it proves itself in regular use.
+
 ## Problem
 Project ideas are often rejected late as "already done". Students cannot easily check past department projects, arXiv papers and GitHub repos, and keyword search misses reworded / paraphrased versions of the same idea. Late rejection wastes weeks.
 
-## What this does
+## What this does (v1)
 Enter a new project **title + abstract**. The system:
 1. Embeds it with Sentence-Transformers (`all-MiniLM-L6-v2`)
 2. Searches a **FAISS** index of past department projects + live **arXiv** and **GitHub** results
@@ -75,6 +91,9 @@ app/embedder.py    SBERT embedder with TF-IDF fallback
 app/indexer.py     FAISS index over the dept corpus
 app/external.py    Live arXiv + GitHub search
 static/index.html  Web UI (student/faculty)
+docs/              GitHub Pages client-side version
+own-model-track/   Own dataset + fine-tuned model + its demo (6 Dec 2026)
+prototype-v2/      Hybrid BGE-M3/BM25/reranker engine + ZeroGPU Space code
 evaluation/        Metrics script
 tests/             Smoke tests
 ```
