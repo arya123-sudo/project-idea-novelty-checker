@@ -53,8 +53,20 @@ class Engine:
 
     def _embed(self, texts):
         v = self.embedder.encode(texts, normalize_embeddings=True,
-                                 show_progress_bar=False, batch_size=16)
+                                 show_progress_bar=False, batch_size=32)
         return np.asarray(v, dtype="float32")
+
+    def to(self, device):
+        """Move both models to a device (used by the ZeroGPU Space: models rest
+        on CPU and move to the GPU only inside the @spaces.GPU call)."""
+        try:
+            self.embedder.to(device)
+        except Exception as e:
+            print(f"embedder move to {device} failed: {e}")
+        try:
+            self.reranker.to(device)
+        except Exception as e:
+            print(f"reranker move to {device} failed: {e}")
 
     def embed_sim(self, a, b):
         key = (a, b)
@@ -75,9 +87,10 @@ class Engine:
         order = np.argsort(-sims)
         return {int(i): r + 1 for r, i in enumerate(order)}, sims
 
-    def check(self, title, abstract):
+    def check(self, title, abstract, live_docs=None, src_ok=None, src_failed=None):
         query_text = f"{title}. {abstract}"
-        live_docs, src_ok, src_failed = sources.fetch_all(title)
+        if live_docs is None:
+            live_docs, src_ok, src_failed = sources.fetch_all(title)
         all_docs = self.docs + live_docs
         all_texts = self.texts + [f"{d['title']}. {d['abstract']}" for d in live_docs]
 
@@ -111,11 +124,27 @@ class Engine:
         ranked = sorted(zip(candidates, ce_scores), key=lambda x: -float(x[1]))
 
         q_asp = aspects.extract_aspects(title, abstract)
-        results = []
+        # Batch every text the 5-dimension comparison needs into ONE encode
+        # call (was ~15 separate 2-text encodes -- the main per-check cost).
+        cand_asps = []
+        need = {q_asp["problem_text"], q_asp["method_text"], q_asp["full_text"]}
         for doc_id, ce in ranked[:TOP_RESULTS]:
             d = all_docs[doc_id]
             c_asp = aspects.extract_aspects(d["title"], d["abstract"])
-            dims, overall, evidence = aspects.compare_dimensions(q_asp, c_asp, self.embed_sim)
+            cand_asps.append(c_asp)
+            need.update([c_asp["problem_text"], c_asp["method_text"], c_asp["full_text"]])
+        need = sorted(need)
+        vecs = {t: v for t, v in zip(need, self._embed(need))}
+
+        def _sim(a, b):
+            if a in vecs and b in vecs:
+                return float(vecs[a] @ vecs[b])
+            return self.embed_sim(a, b)
+
+        results = []
+        for (doc_id, ce), c_asp in zip(ranked[:TOP_RESULTS], cand_asps):
+            d = all_docs[doc_id]
+            dims, overall, evidence = aspects.compare_dimensions(q_asp, c_asp, _sim)
             results.append({
                 "title": d["title"], "abstract": d["abstract"][:400],
                 "source": d["source"], "venue": d.get("venue", ""), "year": d.get("year"),
