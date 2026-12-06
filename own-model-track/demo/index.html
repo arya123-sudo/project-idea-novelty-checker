@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Novelty Checker — Own Model Demo</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:24px; }
+  .wrap { max-width:720px; margin:0 auto; }
+  h1 { font-size:22px; margin-bottom:4px; }
+  .badge { display:inline-block; background:#14532d; color:#bbf7d0; padding:4px 10px; border-radius:999px; font-size:12px; margin:8px 0 16px; }
+  label { font-size:13px; color:#94a3b8; }
+  input, textarea { width:100%; box-sizing:border-box; background:#1e293b; border:1px solid #334155; color:#e2e8f0; border-radius:8px; padding:10px; margin:6px 0 14px; }
+  button { background:#2563eb; color:#fff; border:0; padding:12px 20px; border-radius:8px; font-size:15px; cursor:pointer; width:100%; }
+  .card { background:#1e293b; border:1px solid #334155; border-radius:10px; padding:16px; margin-top:18px; }
+  .score { font-size:36px; font-weight:700; }
+  .match { border-top:1px solid #334155; padding:10px 0; }
+  .match b { color:#93c5fd; }
+  .muted { color:#94a3b8; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AI-Based Project Idea Novelty Checker</h1>
+  <div class="muted">Own-Model Demo (separate from the main prototype)</div>
+  <div class="badge">Powered by OUR fine-tuned model · Trained on OUR dataset of 100 project ideas</div>
+
+  <label>Project title</label>
+  <input id="title" placeholder="e.g. Smart Attendance System using Face Recognition">
+  <label>Abstract</label>
+  <textarea id="abstract" rows="4" placeholder="Describe the idea in 2-3 lines..."></textarea>
+  <button onclick="check()">Check Novelty</button>
+
+  <div id="out"></div>
+
+  <p class="muted" style="margin-top:24px">How it works: your idea is embedded by our fine-tuned Sentence-BERT model and compared (cosine similarity + FAISS) against our own dataset of 100 project ideas. Novelty Score = 100 × (1 − closest match similarity).</p>
+</div>
+<script>
+async function check() {
+  const out = document.getElementById('out');
+  out.innerHTML = '<div class="card">Checking with our model...</div>';
+  const res = await fetch('/api/check', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ title: document.getElementById('title').value, abstract: document.getElementById('abstract').value }) });
+  const d = await res.json();
+  out.innerHTML = '<div class="card"><div class="muted">Novelty Score (our model)</div>' +
+    '<div class="score">' + d.novelty_score + '</div><div>' + d.verdict + '</div>' +
+    '<div style="margin-top:10px" class="muted">Closest matches in OUR dataset:</div>' +
+    d.matches.map(m => '<div class="match"><b>' + m.similarity_pct + '% similar</b> — ' + m.title + ' <span class="muted">(' + (m.domain || 'General') + ', ' + m.year + ')</span></div>').join('') +
+    '</div>';
+}
+</script>
+</body>
+</html>
