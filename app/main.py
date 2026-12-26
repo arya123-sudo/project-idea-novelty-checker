@@ -103,7 +103,8 @@ async def check(req: CheckRequest):
         return _CACHE[cache_key]
     query_text = f"{req.title}. {req.abstract}"
     query_vec = embedder.encode(query_text)
-    matches = dept.search(query_vec, k=5)
+    dept_matches = dept.search(query_vec, k=5)
+    matches = list(dept_matches)
     if req.check_external:
         # Fetch all sources in parallel, then encode every candidate in ONE
         # batch — on the free tier's small CPU, per-source encoding rounds
@@ -155,8 +156,20 @@ async def check(req: CheckRequest):
             f"department projects is {density['local_crowding']:.0%}, so the proposal must state "
             f"its difference explicitly."
         )
+    # Department section: always the top department matches, shown as their
+    # own reading in the UI. The corpus is a 36-project SAMPLE standing in
+    # until the department provides its real archive (data-file swap only).
+    dept_top = sorted(dept_matches, key=lambda m: m["similarity"], reverse=True)[:3]
+    department = {
+        "corpus": "sample",
+        "corpus_size": len(_corpus),
+        "closest": dept_top[0] if dept_top else None,
+        "matches": dept_top,
+        "duplicate_threshold": DUPLICATE_THRESHOLD,
+    }
     result = {
         "novelty_score": score,
+        "department": department,
         "verdict": verdict_for(score),
         "max_similarity": max_sim,
         "embedder": embedder.backend,

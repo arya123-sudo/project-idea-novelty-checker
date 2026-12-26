@@ -1,7 +1,10 @@
 // Project Idea Novelty Checker — static (GitHub Pages) version.
-// Evidence base: LIVE research papers + GitHub, searched from the browser.
-// (No department corpus in this version — dept checking lives in the server
-// version and activates with the real department project archive.)
+// Evidence base: LIVE research papers + GitHub, searched from the browser,
+// PLUS a clearly-labelled department sample corpus (dept_data.json, 36
+// projects with precomputed embeddings) shown in its own section. The
+// sample stands in until the department provides its real project archive;
+// swapping in the real archive is a data-file change only. The headline
+// novelty score is computed from the live sources, exactly as before.
 // Scoring mirrors the FastAPI server: query text = "{title}. {abstract}",
 // L2-normalised MiniLM embeddings, cosine = dot product,
 // novelty = round(100*(1-max_similarity),1) clamped, duplicate threshold
@@ -120,6 +123,45 @@ async function rerank(candidates, qv, keep = 3) {
   const vecs = await embedBatch(pool.map(c => c.abstract ? `${c.title}. ${c.abstract}` : c.title));
   return pool.map((c, i) => ({ ...c, similarity: Math.round(cosine(qv, vecs[i]) * 10000) / 10000 }))
     .sort((a, b) => b.similarity - a.similarity).slice(0, keep);
+}
+
+// ---- Department sample corpus (own section, fail-soft) ----
+// Loaded once from dept_data.json (same folder). If it fails to load, the
+// department section simply stays hidden — it must never break the check.
+let deptCorpus = null;
+async function loadDeptCorpus() {
+  if (deptCorpus) return deptCorpus;
+  const r = await fetch('dept_data.json');
+  if (!r.ok) throw new Error('dept corpus HTTP ' + r.status);
+  const rows = await r.json();
+  deptCorpus = rows.filter(x => x.title && Array.isArray(x.embedding));
+  return deptCorpus;
+}
+
+async function departmentMatches(queryText, qv) {
+  const rows = await loadDeptCorpus();
+  return rows.map(x => ({
+    title: x.title, abstract: x.abstract || '', year: x.year ?? null,
+    similarity: Math.round(cosine(qv, x.embedding) * 10000) / 10000,
+    shared_terms: sharedTerms(queryText, `${x.title}. ${x.abstract || ''}`),
+  })).sort((a, b) => b.similarity - a.similarity);
+}
+
+function renderDepartment(dept) {
+  const box = $('dept');
+  if (!box || !dept.length) { if (box) box.classList.add('hidden'); return; }
+  const top = dept[0];
+  const pct = Math.round(top.similarity * 100);
+  const thr = Math.round(DUPLICATE_THRESHOLD * 100);
+  $('dept-verdict').innerHTML = top.similarity >= DUPLICATE_THRESHOLD
+    ? `Closest department project: <b>“${esc(top.title)}”</b> at <b>${pct}%</b> similarity — <b style="color:#e74c3c">above the ${thr}% duplicate threshold</b>. Against the department's own past projects, this idea would read as already done here.`
+    : `Closest department project: <b>“${esc(top.title)}”</b> at <b>${pct}%</b> similarity — <b style="color:#2ecc71">below the ${thr}% duplicate threshold</b>. No near-duplicate in the department sample; differentiate against this match.`;
+  $('dept-matches').innerHTML = dept.slice(0, 3).map(m => `
+    <div class="match"><span class="sim" style="color:${m.similarity >= 0.7 ? '#e74c3c' : m.similarity >= 0.45 ? '#f5b942' : '#2ecc71'}">${Math.round(m.similarity * 100)}% similar</span>
+    <span class="src">Department${m.year ? ' · ' + esc(m.year) : ''}</span><b>${esc(m.title)}</b>
+    <div class="abs">${esc((m.abstract || '').slice(0, 220))}</div>
+    ${(m.shared_terms && m.shared_terms.length) ? `<div style="margin-top:4px">${m.shared_terms.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`).join('');
+  box.classList.remove('hidden');
 }
 
 function keywords(title, n = 6) {
@@ -247,7 +289,7 @@ $('go').onclick = async () => {
     ];
     if ($('ext').checked) sources.push(['GitHub', () => fetchGithub(title)]);
 
-    status('Searching live papers + GitHub…');
+    status('Searching department projects + live papers + GitHub…');
     const fetched = await Promise.all(sources.map(async ([name, fn]) => {
       try { return await fn(); } catch (e) { return []; }
     }));
@@ -285,6 +327,9 @@ $('go').onclick = async () => {
       <div class="abs">${esc((m.abstract || '').slice(0, 220))}</div>
       ${(m.shared_terms && m.shared_terms.length) ? `<div style="margin-top:4px">${m.shared_terms.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`).join('') || '<p>No matches found.</p>';
     $('result').classList.remove('hidden');
+    // Department section: separate reading, never allowed to sink the check.
+    try { renderDepartment(await departmentMatches(queryText, qv)); }
+    catch (e) { console.error('Department section failed, hiding it:', e); const b = $('dept'); if (b) b.classList.add('hidden'); }
   } catch (e) {
     failed = true;
     console.error(e);

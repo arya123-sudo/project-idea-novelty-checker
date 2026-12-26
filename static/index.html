@@ -53,12 +53,20 @@
     </div>
     <div id="explain" style="background:#12172e;border:1px solid #2c3355;border-radius:8px;padding:12px 14px;margin-top:16px;font-size:14px;line-height:1.5"></div>
     <div id="density" style="margin-top:10px;font-size:13px;color:#9aa3c0"></div>
+    <div id="dept" class="hidden" style="background:#141a2e;border:1px solid #3a4470;border-radius:10px;padding:14px;margin-top:18px">
+      <h3 style="margin:0 0 4px">🏫 Department Projects — Acharya AI &amp; ML <span class="src">sample corpus</span></h3>
+      <div style="color:#9aa3c0;font-size:13px">Your idea checked against the department's own past projects — the check no public tool can do.</div>
+      <div id="dept-verdict" style="margin-top:10px;font-size:14px;line-height:1.5"></div>
+      <div id="dept-matches"></div>
+      <p style="color:#77809f;font-size:12px;line-height:1.6;margin:12px 0 0">Shown against a <b>36-project sample corpus</b> for demonstration. When the department provides its real project archive, this section checks against that archive instead — only the data changes.</p>
+    </div>
     <h3 style="margin:18px 0 4px">Research Gaps &amp; How to Differentiate</h3>
     <ul id="gaps" style="margin:4px 0 0;padding-left:18px;font-size:14px;line-height:1.55"></ul>
-    <h3 style="margin:20px 0 4px">Closest Matches</h3>
+    <h3 style="margin:20px 0 4px">Closest Matches — Live Research + GitHub</h3>
     <div id="matches"></div>
   </div>
-  <p class="note">Semantic matching with Sentence-Transformers + FAISS — paraphrased duplicates are caught even when keywords differ.</p>
+  <p class="note">Semantic matching with Sentence-Transformers + FAISS — paraphrased duplicates are caught even when keywords differ.<br>
+  The 🏫 Department Projects section checks your idea against a <b>36-project sample corpus</b> representing the department's past projects; it switches to the department's real project archive as soon as that archive is provided.</p>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -77,7 +85,21 @@ $('go').onclick=async()=>{
     $('explain').textContent='Why this verdict: '+d.explanation;
     const dn=d.density||{}; $('density').textContent=`Topic crowdedness check — uncrowdedness score ${dn.crowdedness_score}/100 (avg similarity to 5 nearest department projects: ${((dn.local_crowding||0)*100).toFixed(0)}%). High crowding means the area is heavily worked even without one exact duplicate.`;
     $('gaps').innerHTML=(d.gap_analysis||[]).map(g=>`<li>${g}</li>`).join('')||'<li>No specific gaps computed.</li>';
-    $('matches').innerHTML=d.closest_matches.map(m=>`
+    const matchCard=m=>`
+      <div class="match"><span class="sim" style="color:${m.similarity>=0.7?'#e74c3c':m.similarity>=0.45?'#f5b942':'#2ecc71'}">${(m.similarity*100).toFixed(0)}% similar</span>
+      <span class="src">${m.source}${m.year?' · '+m.year:''}${m.venue?' · '+m.venue:''}</span><b>${m.url?`<a href="${m.url}" target="_blank">${m.title}</a>`:m.title}</b>
+      <div class="abs">${(m.abstract||'').slice(0,220)}</div>
+      ${(m.shared_terms&&m.shared_terms.length)?`<div style="margin-top:4px">${m.shared_terms.map(t=>`<span style="background:#232949;border-radius:10px;padding:1px 8px;font-size:11px;margin-right:4px">${t}</span>`).join('')}</div>`:''}</div>`;
+    const dept=d.department;
+    if(dept&&dept.closest){
+      const top=dept.closest, pct=(top.similarity*100).toFixed(0), thr=(dept.duplicate_threshold*100).toFixed(0);
+      $('dept-verdict').innerHTML=top.similarity>=dept.duplicate_threshold
+        ?`Closest department project: <b>“${top.title}”</b> at <b>${pct}%</b> similarity — <b style="color:#e74c3c">above the ${thr}% duplicate threshold</b>. Against the department's own past projects, this idea would read as already done here.`
+        :`Closest department project: <b>“${top.title}”</b> at <b>${pct}%</b> similarity — <b style="color:#2ecc71">below the ${thr}% duplicate threshold</b>. No near-duplicate in the department sample; differentiate against this match.`;
+      $('dept-matches').innerHTML=dept.matches.map(matchCard).join('');
+      $('dept').classList.remove('hidden');
+    } else { $('dept').classList.add('hidden'); }
+    $('matches').innerHTML=d.closest_matches.filter(m=>m.source!=='Department').map(m=>`
       <div class="match"><span class="sim" style="color:${m.similarity>=0.7?'#e74c3c':m.similarity>=0.45?'#f5b942':'#2ecc71'}">${(m.similarity*100).toFixed(0)}% similar</span>
       <span class="src">${m.source}${m.year?' · '+m.year:''}${m.venue?' · '+m.venue:''}</span><b>${m.url?`<a href="${m.url}" target="_blank">${m.title}</a>`:m.title}</b>
       <div class="abs">${(m.abstract||'').slice(0,220)}</div>

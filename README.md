@@ -4,10 +4,10 @@ Mini Project — Department of AI & ML, Acharya Institute of Technology, Bengalu
 
 ## 🟢 Live Demo (GitHub Pages — always on)
 **https://arya123-sudo.github.io/project-idea-novelty-checker/** — a fully client-side version in `docs/`: the same `all-MiniLM-L6-v2` model runs **in the visitor's browser** (Transformers.js) and checks the idea against **live research papers and GitHub** (OpenAlex, Semantic Scholar, Crossref — including IEEE-venue papers — arXiv, GitHub), with the same scoring, 0.55 duplicate threshold and verdicts as the server. No server, so no sleeping and no free-hours cap. First load downloads the model (~25 MB); checks then run locally in seconds.
-*Honest note: the Pages version does not check a department corpus — the department's real project archive has not been supplied yet, so no department-level claim is made for it. The server version below carries a 36-project sample corpus.*
+*🏫 Department Projects section: both versions check the idea against the department's own past projects in a separate, clearly-labelled section — currently a **36-project sample corpus**, because the department's real project archive has not been supplied yet. When the archive is provided, only the data file changes and the section checks against the real record. The headline novelty score is computed from live research papers + GitHub.*
 
-## 🟢 Server version (Render — live)
-**https://project-idea-novelty-checker.onrender.com** — full FastAPI version (ONNX SBERT backend + live arXiv, GitHub, Semantic Scholar and OpenAlex + the 36-project sample corpus). It was suspended on 24 Nov 2026 when the Render workspace hit its free-tier limit (750 instance-hours/month) and **recovered on 1 Dec 2026** with the monthly reset. Free tier means it can suspend again if the monthly hours run out; the Pages version above is the always-on fallback.
+## 🟡 Server version (Render — suspended until January reset)
+**https://project-idea-novelty-checker.onrender.com** — full FastAPI version (ONNX SBERT backend + live arXiv, GitHub, Semantic Scholar and OpenAlex + the 36-project sample corpus). It recovered on 1 Dec 2026 after the November free-tier suspension, then **suspended again on 18 Dec 2026** when the December free-hours cap (750 instance-hours/month) was hit; it resumes automatically at the January reset. The Pages version above is the always-on demo meanwhile.
 
 **Team:** Arya R Yaligar (1AY24AI012) · Bhargav Raj (1AY24AI019) · D Bargav (1AY24AI028) · G Vajresh Shenoy (1AY24AI034)
 **Guide:** Mr. Praveen Arokiaraj, Assistant Professor, Dept. of AI & ML
